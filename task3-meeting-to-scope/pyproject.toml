@@ -1,0 +1,28 @@
+[project]
+name = "task3-meeting-to-scope"
+version = "1.0.0"
+description = "Multi-agent Meeting-to-Scope-of-Work service calling Task 1 Knowledge Brain API with long-transcript chunking, feasibility checks, Low/Likely/High estimation, baseline diffing, and human approval gate."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "anthropic>=0.42.0",
+    "aiosqlite>=0.20.0",
+    "structlog>=24.4.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

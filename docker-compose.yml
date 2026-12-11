@@ -1,0 +1,72 @@
+services:
+  task1-knowledge-brain:
+    build:
+      context: ./task1-knowledge-brain
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - TASK1_DB_PATH=/data/knowledge_brain.db
+    volumes:
+      - kb_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  task2-inbox-agent:
+    build:
+      context: ./task2-inbox-agent
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8002"
+    env_file:
+      - .env
+    environment:
+      - TASK1_API_URL=http://task1-knowledge-brain:8001
+      - TASK2_DB_PATH=/data/inbox_agent.db
+    volumes:
+      - inbox_data:/data
+    depends_on:
+      task1-knowledge-brain:
+        condition: service_healthy
+
+  task3-meeting-to-scope:
+    build:
+      context: ./task3-meeting-to-scope
+      dockerfile: Dockerfile
+    ports:
+      - "8003:8003"
+    env_file:
+      - .env
+    environment:
+      - TASK1_API_URL=http://task1-knowledge-brain:8001
+      - TASK3_DB_PATH=/data/meeting_scope.db
+    volumes:
+      - scope_data:/data
+    depends_on:
+      task1-knowledge-brain:
+        condition: service_healthy
+
+  web-console:
+    build:
+      context: ./web-console
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_TASK1_URL=http://localhost:8001
+      - NEXT_PUBLIC_TASK2_URL=http://localhost:8002
+      - NEXT_PUBLIC_TASK3_URL=http://localhost:8003
+    depends_on:
+      - task1-knowledge-brain
+      - task2-inbox-agent
+      - task3-meeting-to-scope
+
+volumes:
+  kb_data:
+  inbox_data:
+  scope_data:
