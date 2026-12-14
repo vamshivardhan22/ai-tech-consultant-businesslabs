@@ -30,8 +30,9 @@ coverage/
 *.db-shm
 *.db-wal
 *.sqlite
-data/
-!src/data/
+task1-knowledge-brain/data/
+task2-inbox-agent/data/
+task3-meeting-to-scope/data/
 !evals/datasets/**
 !evals/results/*.csv
 
