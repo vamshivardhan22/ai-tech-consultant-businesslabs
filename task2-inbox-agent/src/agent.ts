@@ -4,6 +4,7 @@ import type { AutonomyEngine } from "./autonomy.js";
 import { nowIso, type InboxDatabase } from "./database.js";
 import type { FeedbackAndLearningService } from "./feedback.js";
 import type { KnowledgeBrainClient, KnowledgeQueryResult } from "./knowledgeClient.js";
+import { invokeStructuredLlmTool, resolveLlmTarget } from "./llmRouter.js";
 import {
   buildDraftSystemPrompt,
   CLASSIFY_SYSTEM_PROMPT,
@@ -26,6 +27,10 @@ export interface InboxAgentConfig {
   anthropicApiKey: string;
   classifyModel: string;
   draftModel: string;
+  compatApiKey?: string;
+  compatBaseUrl?: string;
+  compatDefaultModel?: string;
+  compatFastModel?: string;
 }
 
 export interface ProcessedEmailRecord {
@@ -145,7 +150,7 @@ export class InboxAgentService {
 
     const latencyMs = Date.now() - t0;
     const now = nowIso();
-    const modelSummary = `${classifyModel} -> ${draftModel}`;
+    const modelSummary = `${clsRes.modelUsed} -> ${draftRes.modelUsed}`;
 
     this.store.db
       .prepare(
@@ -307,34 +312,37 @@ export class InboxAgentService {
   private async classifyEmail(
     input: IncomingEmailInput,
     model: string
-  ): Promise<{ output: ClassificationOutput; costUsd: number }> {
-    if (!this.anthropic) {
-      return { output: heuristicClassify(input), costUsd: 0 };
+  ): Promise<{ output: ClassificationOutput; costUsd: number; modelUsed: string }> {
+    const target = resolveLlmTarget({
+      requestedModel: model,
+      anthropicKey: this.config.anthropicApiKey,
+      compatKey: this.config.compatApiKey ?? "",
+      defaultCompatModel: this.config.compatDefaultModel ?? "llama-3.3-70b-versatile",
+      fastCompatModel: this.config.compatFastModel ?? "llama-3.1-8b-instant",
+    });
+    if (target.provider === "none") {
+      return { output: heuristicClassify(input), costUsd: 0, modelUsed: "heuristic" };
     }
 
     const userText = `${wrapUntrustedEmail(input.subject, input.body, input.sender_name)}\n\nClassify this email via submit_email_classification.`;
-    const resp = await this.anthropic.messages.create({
-      model,
-      max_tokens: 400,
+    const res = await invokeStructuredLlmTool({
+      provider: target.provider,
+      modelId: target.modelId,
+      anthropicClient: this.anthropic,
+      compatApiKey: this.config.compatApiKey ?? "",
+      compatBaseUrl: this.config.compatBaseUrl ?? "https://integrate.api.nvidia.com/v1",
+      systemPrompt: CLASSIFY_SYSTEM_PROMPT,
+      userText,
+      tool: CLASSIFY_TOOL,
+      maxTokens: 400,
       temperature: 0,
-      system: CLASSIFY_SYSTEM_PROMPT,
-      tools: [CLASSIFY_TOOL],
-      tool_choice: { type: "tool", name: "submit_email_classification" },
-      messages: [{ role: "user", content: userText }],
     });
 
-    const toolInput = extractToolInput(resp);
-    const parsed = ClassificationOutputSchema.safeParse(toolInput);
-    const costUsd = estimateClaudeCost(
-      model,
-      resp.usage?.input_tokens ?? 0,
-      resp.usage?.output_tokens ?? 0
-    );
-
+    const parsed = ClassificationOutputSchema.safeParse(res.payload);
     if (!parsed.success) {
-      return { output: heuristicClassify(input), costUsd };
+      return { output: heuristicClassify(input), costUsd: res.costUsd, modelUsed: res.modelUsed };
     }
-    return { output: parsed.data, costUsd };
+    return { output: parsed.data, costUsd: res.costUsd, modelUsed: res.modelUsed };
   }
 
   private async generateDraft(params: {
@@ -343,13 +351,14 @@ export class InboxAgentService {
     kbResult: KnowledgeQueryResult;
     addendum: string;
     model: string;
-  }): Promise<{ draft: StructuredDraft; costUsd: number }> {
+  }): Promise<{ draft: StructuredDraft; costUsd: number; modelUsed: string }> {
     const { input, classification, kbResult, addendum, model } = params;
 
     // Failure state when Knowledge Brain service itself is unreachable
     if (!kbResult.available || !kbResult.data) {
       return {
         costUsd: 0,
+        modelUsed: "kb-unavailable-fallback",
         draft: {
           category: classification.category,
           urgency: classification.urgency,
@@ -367,12 +376,21 @@ export class InboxAgentService {
       };
     }
 
-    if (!this.anthropic) {
+    const target = resolveLlmTarget({
+      requestedModel: model,
+      anthropicKey: this.config.anthropicApiKey,
+      compatKey: this.config.compatApiKey ?? "",
+      defaultCompatModel: this.config.compatDefaultModel ?? "llama-3.3-70b-versatile",
+      fastCompatModel: this.config.compatFastModel ?? "llama-3.1-8b-instant",
+    });
+
+    if (target.provider === "none") {
       const kbData = kbResult.data;
       const isAnswered = kbData.status === "answered";
       const cited = kbData.sources.slice(0, 2).map((s) => s.url);
       return {
         costUsd: 0,
+        modelUsed: "template-fallback",
         draft: {
           category: classification.category,
           urgency: classification.urgency,
@@ -387,7 +405,7 @@ export class InboxAgentService {
           escalation_needed: !isAnswered,
           suggested_next_action: isAnswered ? "Review and send" : "Resolve Task 1 escalation",
           follow_up_days: classification.category === "follow_up" ? 1 : 0,
-          policy_warnings: ["ANTHROPIC_API_KEY not configured; deterministic template fallback used."],
+          policy_warnings: ["No LLM API key configured; deterministic template fallback used."],
         },
       };
     }
@@ -411,27 +429,48 @@ export class InboxAgentService {
       "Write the draft reply and call submit_email_draft.",
     ].join("\n\n");
 
-    const resp = await this.anthropic.messages.create({
-      model,
-      max_tokens: 900,
+    const res = await invokeStructuredLlmTool({
+      provider: target.provider,
+      modelId: target.modelId,
+      anthropicClient: this.anthropic,
+      compatApiKey: this.config.compatApiKey ?? "",
+      compatBaseUrl: this.config.compatBaseUrl ?? "https://integrate.api.nvidia.com/v1",
+      systemPrompt: buildDraftSystemPrompt(addendum),
+      userText: prompt,
+      tool: DRAFT_TOOL,
+      maxTokens: 900,
       temperature: 0.1,
-      system: buildDraftSystemPrompt(addendum),
-      tools: [DRAFT_TOOL],
-      tool_choice: { type: "tool", name: "submit_email_draft" },
-      messages: [{ role: "user", content: prompt }],
     });
 
-    const costUsd = estimateClaudeCost(
-      model,
-      resp.usage?.input_tokens ?? 0,
-      resp.usage?.output_tokens ?? 0
-    );
-    const toolInput = extractToolInput(resp);
-    const parsed = StructuredDraftSchema.safeParse(toolInput);
+    const rawPayload = res.payload ?? {};
+    const normalizedPayload: Record<string, unknown> = {
+      category: rawPayload["category"] ?? classification.category,
+      urgency: rawPayload["urgency"] ?? classification.urgency,
+      risk_level: rawPayload["risk_level"] ?? classification.risk_level,
+      summary: rawPayload["summary"] ?? classification.intent_summary,
+      suggested_reply: rawPayload["suggested_reply"],
+      cited_urls: Array.isArray(rawPayload["cited_urls"]) ? rawPayload["cited_urls"] : [],
+      human_approval_required:
+        typeof rawPayload["human_approval_required"] === "boolean"
+          ? rawPayload["human_approval_required"]
+          : true,
+      escalation_needed:
+        typeof rawPayload["escalation_needed"] === "boolean"
+          ? rawPayload["escalation_needed"]
+          : kbData.status !== "answered",
+      suggested_next_action:
+        rawPayload["suggested_next_action"] ?? "Review draft and confirm reply before sending.",
+      follow_up_days:
+        typeof rawPayload["follow_up_days"] === "number" ? rawPayload["follow_up_days"] : 1,
+      policy_warnings: Array.isArray(rawPayload["policy_warnings"])
+        ? rawPayload["policy_warnings"]
+        : [],
+    };
+    const parsed = StructuredDraftSchema.safeParse(normalizedPayload);
     if (!parsed.success) {
       throw new Error(`Structured draft validation failed: ${parsed.error.message}`);
     }
-    return { draft: parsed.data, costUsd };
+    return { draft: parsed.data, costUsd: res.costUsd, modelUsed: res.modelUsed };
   }
 
   private hydrateEmailRow(row: Record<string, unknown>): ProcessedEmailRecord {
@@ -548,23 +587,4 @@ export function heuristicClassify(input: IncomingEmailInput): ClassificationOutp
     kb_query: `${input.subject} ${input.body.slice(0, 120)}`,
     contains_commercial_or_policy_ask: false,
   };
-}
-
-function extractToolInput(resp: Anthropic.Messages.Message): Record<string, unknown> {
-  for (const block of resp.content) {
-    if (block.type === "tool_use" && typeof block.input === "object" && block.input !== null) {
-      return block.input as Record<string, unknown>;
-    }
-  }
-  return {};
-}
-
-function estimateClaudeCost(model: string, inputTokens: number, outputTokens: number): number {
-  const m = model.toLowerCase();
-  const [inRate, outRate] = m.includes("haiku")
-    ? [1.0, 5.0]
-    : m.includes("opus")
-      ? [15.0, 75.0]
-      : [3.0, 15.0];
-  return (inputTokens * inRate + outputTokens * outRate) / 1_000_000;
 }

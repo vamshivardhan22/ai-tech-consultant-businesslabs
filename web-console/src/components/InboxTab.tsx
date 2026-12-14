@@ -42,10 +42,20 @@ interface AutonomyStatus {
   last_revoked_reason: string | null;
 }
 
+interface PromptVersionItem {
+  id: string;
+  category: string;
+  version: string;
+  instructions_addendum: string;
+  rationale: string;
+  active: boolean;
+}
+
 export function InboxTab({ baseUrl }: { baseUrl: string }) {
   const [emails, setEmails] = useState<EmailRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [autonomy, setAutonomy] = useState<AutonomyStatus[]>([]);
+  const [promptVersions, setPromptVersions] = useState<PromptVersionItem[]>([]);
   const [editedReply, setEditedReply] = useState("");
   const [correctionReason, setCorrectionReason] = useState("too_verbose");
   const [error, setError] = useState<string | null>(null);
@@ -58,9 +68,10 @@ export function InboxTab({ baseUrl }: { baseUrl: string }) {
 
   async function refresh() {
     try {
-      const [eRes, aRes] = await Promise.all([
+      const [eRes, aRes, lRes] = await Promise.all([
         fetch(`${baseUrl}/v1/emails?tenant_id=brilliant_directories`),
         fetch(`${baseUrl}/v1/autonomy?tenant_id=brilliant_directories`),
+        fetch(`${baseUrl}/v1/learning/versions?tenant_id=brilliant_directories`),
       ]);
       if (eRes.ok) {
         const data = (await eRes.json()) as { items: EmailRecord[] };
@@ -73,6 +84,10 @@ export function InboxTab({ baseUrl }: { baseUrl: string }) {
       if (aRes.ok) {
         const aData = (await aRes.json()) as { categories: AutonomyStatus[] };
         setAutonomy(aData.categories);
+      }
+      if (lRes.ok) {
+        const lData = (await lRes.json()) as { versions: PromptVersionItem[] };
+        setPromptVersions(lData.versions);
       }
       setError(null);
     } catch (err) {
@@ -162,6 +177,38 @@ export function InboxTab({ baseUrl }: { baseUrl: string }) {
     }
   }
 
+  async function refineFromFeedback(category: string) {
+    setBusy(true);
+    try {
+      await fetch(`${baseUrl}/v1/learning/refine`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: "brilliant_directories", category }),
+      });
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rollbackPrompt(category: string, targetVersionId: string) {
+    setBusy(true);
+    try {
+      await fetch(`${baseUrl}/v1/learning/rollback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenant_id: "brilliant_directories",
+          category,
+          target_version_id: targetVersionId,
+        }),
+      });
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="grid-2">
       <div>
@@ -234,6 +281,22 @@ export function InboxTab({ baseUrl }: { baseUrl: string }) {
               <strong>Customer Email:</strong>
               <p style={{ margin: "4px 0 0" }}>{selected.body}</p>
             </div>
+
+            {selected.retrieved_sources.length > 0 && (
+              <div className="list-item" style={{ background: "#f8faff" }}>
+                <strong>Knowledge Brain Evidence ({selected.retrieved_sources.length}):</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {selected.retrieved_sources.slice(0, 3).map((s, idx) => (
+                    <li key={`${s.url}-${idx}`} className="muted">
+                      <a href={s.url} target="_blank" rel="noreferrer">
+                        {s.title}
+                      </a>{" "}
+                      ({(s.relevance * 100).toFixed(0)}%)
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {selected.draft.policy_warnings.length > 0 && (
               <div className="alert warn">
@@ -332,6 +395,53 @@ export function InboxTab({ baseUrl }: { baseUrl: string }) {
               </div>
             );
           })}
+        </div>
+
+        <div className="card">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 style={{ margin: 0 }}>Self-Improvement &amp; Prompt Versions</h3>
+            {selected && (
+              <button
+                className="btn primary"
+                type="button"
+                disabled={busy}
+                onClick={() => void refineFromFeedback(selected.predicted_category)}
+              >
+                Learn from {selected.predicted_category} Edits
+              </button>
+            )}
+          </div>
+          <p className="muted">
+            Human edit reasons generate versioned prompt addenda with 1-click rollback.
+          </p>
+          {promptVersions.length === 0 ? (
+            <p className="muted">No learned prompt refinements yet—edit a draft and click Learn.</p>
+          ) : (
+            promptVersions.slice(0, 5).map((pv) => (
+              <div key={pv.id} className="list-item">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>
+                    {pv.category} · {pv.version}
+                  </strong>
+                  {pv.active ? (
+                    <span className="pill ok">Active</span>
+                  ) : (
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => void rollbackPrompt(pv.category, pv.id)}
+                    >
+                      Rollback to This
+                    </button>
+                  )}
+                </div>
+                <p style={{ margin: "4px 0" }}>{pv.instructions_addendum}</p>
+                <p className="muted" style={{ margin: 0 }}>
+                  {pv.rationale}
+                </p>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

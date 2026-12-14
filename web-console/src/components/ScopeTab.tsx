@@ -36,6 +36,7 @@ interface ScopeRevision {
     project_objective: string;
     proposed_solution: string;
     explicit_exclusions: string[];
+    acceptance_criteria?: string[];
   };
   estimate: {
     tasks: Array<{
@@ -176,6 +177,19 @@ export function ScopeTab({ baseUrl }: { baseUrl: string }) {
                 Load {s.id}
               </button>
             ))}
+            <label className="btn" style={{ cursor: "pointer" }}>
+              Upload .txt/.md
+              <input
+                type="file"
+                accept=".txt,.md"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  void file.text().then((txt) => setTranscript(txt));
+                }}
+              />
+            </label>
           </div>
 
           <form onSubmit={runPipeline}>
@@ -351,8 +365,35 @@ export function ScopeTab({ baseUrl }: { baseUrl: string }) {
               </table>
               <div className="list-item" style={{ marginTop: 10 }}>
                 <strong>Client Proposal Executive Summary</strong>
-                <p style={{ marginBottom: 0 }}>{revision.proposal.executive_summary}</p>
+                <p style={{ marginBottom: 6 }}>{revision.proposal.executive_summary}</p>
+                <p className="muted" style={{ margin: 0 }}>
+                  {revision.proposal.effort_and_pricing_summary}
+                </p>
               </div>
+              {revision.clarifying_questions.length > 0 && (
+                <div className="list-item" style={{ marginTop: 8 }}>
+                  <strong>Senior Consultant Clarifying Questions</strong>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    {revision.clarifying_questions.map((q, idx) => (
+                      <li key={idx} className="muted">
+                        {q}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {revision.scope_of_work.explicit_exclusions.length > 0 && (
+                <div className="list-item" style={{ marginTop: 8 }}>
+                  <strong>Explicit Exclusions</strong>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    {revision.scope_of_work.explicit_exclusions.map((ex, idx) => (
+                      <li key={idx} className="muted">
+                        {ex}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </>
         )}

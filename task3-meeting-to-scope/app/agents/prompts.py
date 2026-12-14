@@ -92,8 +92,10 @@ SCOPE_AND_ESTIMATE_SYSTEM_PROMPT = """You are Agents 3 & 4: Scope Architect and 
 Produce:
 1. A 10-section Scope of Work with testable acceptance criteria and explicit exclusions.
 2. Granular engineering task estimates with Low / Likely / High hours, reasoning, assumptions, and dependencies.
-Never turn vague/unverified requirements into hidden commitments; list them in open_questions_and_risks.
-If Feasibility marked a requirement as `existing_configuration`, estimate configuration/QA hours (1-3h) rather than custom dev!
+Rules:
+- Never turn vague/unverified requirements into hidden commitments; list them in open_questions_and_risks.
+- If Feasibility marked a requirement as `existing_configuration`, estimate configuration/QA hours (1-3h) rather than custom dev!
+- Keep every field concise (1-2 crisp sentences max per string, 1 task per requirement, short bullet items).
 Always call submit_scope_and_estimate."""
 
 SCOPE_ESTIMATE_TOOL: ToolParam = {
@@ -186,6 +188,7 @@ Rules:
 1. Consistency: Do NOT promise any feature or integration flagged as `needs_clarification` without stating the open dependency.
 2. Highlight native configuration savings clearly so the client sees transparent value.
 3. Explicitly note that final pricing and schedule are subject to human sign-off.
+4. Keep every field concise and scannable (1-2 sentences or 2-5 short bullets per section).
 Always call submit_client_proposal."""
 
 PROPOSAL_TOOL: ToolParam = {

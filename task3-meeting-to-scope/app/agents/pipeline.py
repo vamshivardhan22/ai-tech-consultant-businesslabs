@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -10,9 +11,9 @@ from typing import Any
 import aiosqlite
 import anthropic
 import structlog
-from anthropic.types import MessageParam, ToolChoiceToolParam
 
 from app.agents.knowledge_client import Task1KnowledgeClient
+from app.agents.llm_router import invoke_structured_tool, resolve_provider_and_model
 from app.agents.prompts import (
     ANALYST_SYSTEM_PROMPT,
     ANALYST_TOOL,
@@ -61,7 +62,13 @@ class MeetingScopePipeline:
         """Run all 5 agents on a transcript and optionally diff against approved baseline."""
         t0 = time.perf_counter()
         now = utc_now_iso()
-        model_id = req.model_override or self.settings.claude_default_model
+        _provider, model_id = resolve_provider_and_model(
+            requested_model=req.model_override,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_default_model,
+            default_compat_model=self.settings.compat_default_model,
+        )
         project_id = req.project_id or f"prj_{uuid.uuid4().hex[:10]}"
         transcript_id = f"trn_{uuid.uuid4().hex[:10]}"
         revision_id = f"rev_{uuid.uuid4().hex[:10]}"
@@ -309,7 +316,14 @@ class MeetingScopePipeline:
     async def _run_transcript_analyst(
         self, chunks: list[Any], model_id: str
     ) -> tuple[list[StructuredRequirement], list[str], float]:
-        if self._anthropic is None:
+        provider, active_model = resolve_provider_and_model(
+            requested_model=model_id,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_default_model,
+            default_compat_model=self.settings.compat_default_model,
+        )
+        if provider == "none":
             return self._heuristic_extract_requirements(chunks), [
                 "Confirm exact acceptance criteria and target delivery dates with the client."
             ], 0.0
@@ -323,34 +337,47 @@ class MeetingScopePipeline:
                 f"Analyze transcript chunk #{ch.chunk_index + 1} (passages {', '.join(ch.passage_ids[:5])}..):\n\n"
                 f"<transcript_chunk>\n{ch.rendered_text}\n</transcript_chunk>"
             )
-            tool_choice: ToolChoiceToolParam = {
-                "type": "tool",
-                "name": "submit_transcript_analysis",
-            }
-            msg: MessageParam = {"role": "user", "content": prompt}
-            resp = await self._anthropic.messages.create(
-                model=model_id,
+            res = await invoke_structured_tool(
+                provider=provider,
+                model_id=active_model,
+                anthropic_client=self._anthropic,
+                compat_api_key=self.settings.compat_api_key,
+                compat_base_url=self.settings.compat_base_url,
+                system_prompt=ANALYST_SYSTEM_PROMPT,
+                user_text=prompt,
+                tool=ANALYST_TOOL,
                 max_tokens=2000,
                 temperature=0.0,
-                system=ANALYST_SYSTEM_PROMPT,
-                tools=[ANALYST_TOOL],
-                tool_choice=tool_choice,
-                messages=[msg],
             )
-            cost += _estimate_cost(
-                model_id,
-                getattr(resp.usage, "input_tokens", 0),
-                getattr(resp.usage, "output_tokens", 0),
-            )
-            data = _extract_tool_input(resp)
+            cost += res.cost_usd
+            data = res.payload
             for item in data.get("requirements", []):
-                # Re-number cleanly across chunks
+                if not isinstance(item, dict):
+                    continue
                 idx = len(merged_reqs) + 1
                 item["req_id"] = f"REQ-{idx:03d}"
+                item.setdefault("title", f"Requirement {idx}")
+                item.setdefault("description", item["title"])
+                item.setdefault("source_passages", ["P001"])
+                item.setdefault("source_quote", item["description"][:120])
+                if item.get("status") not in ("confirmed", "unclear", "disputed"):
+                    item["status"] = "confirmed"
+                if item.get("priority") not in ("must_have", "should_have", "optional"):
+                    item["priority"] = "must_have"
+                if item.get("explicit_or_inferred") not in ("explicit", "inferred"):
+                    item["explicit_or_inferred"] = "explicit"
+                item.setdefault("acceptance_criteria", "Verified in staging environment.")
+                item.setdefault("dependencies", [])
+                item.setdefault("open_questions", [])
                 merged_reqs.append(StructuredRequirement(**item))
             for q in data.get("clarifying_questions", []):
                 if str(q) not in questions:
                     questions.append(str(q))
+
+        if not merged_reqs:
+            merged_reqs = self._heuristic_extract_requirements(chunks)
+            if not questions:
+                questions.append("Confirm exact acceptance criteria and target delivery dates with the client.")
 
         return merged_reqs, questions, cost
 
@@ -362,82 +389,104 @@ class MeetingScopePipeline:
         request_id: str,
         model_id: str,
     ) -> tuple[list[FeasibilityCheck], float]:
-        results: list[FeasibilityCheck] = []
-        cost = 0.0
+        sem = asyncio.Semaphore(2)
+        provider, active_model = resolve_provider_and_model(
+            requested_model=model_id,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_fast_model,
+            default_compat_model=self.settings.compat_fast_model,
+        )
 
-        for req in requirements:
-            kb = await self.kb_client.check_capability(
-                tenant_id=tenant_id,
-                requirement_title=req.title,
-                requirement_description=req.description,
-                request_id=f"{request_id}_{req.req_id}",
-            )
+        async def _check_one(req: StructuredRequirement) -> tuple[FeasibilityCheck, float]:
+            async with sem:
+                kb = await self.kb_client.check_capability(
+                    tenant_id=tenant_id,
+                    requirement_title=req.title,
+                    requirement_description=req.description,
+                    request_id=f"{request_id}_{req.req_id}",
+                )
 
-            if not kb.available:
-                results.append(
-                    FeasibilityCheck(
-                        req_id=req.req_id,
-                        classification="needs_clarification",
-                        kb_status="unavailable",
-                        summary=f"Knowledge Brain unreachable ({kb.error}); requires manual feasibility check.",
-                        cited_urls=[],
-                        estimated_hours_saved=0.0,
+                if not kb.available:
+                    return (
+                        FeasibilityCheck(
+                            req_id=req.req_id,
+                            classification="needs_clarification",
+                            kb_status="unavailable",
+                            summary=f"Knowledge Brain unreachable ({kb.error}); requires manual feasibility check.",
+                            cited_urls=[],
+                            estimated_hours_saved=0.0,
+                        ),
+                        0.0,
                     )
-                )
-                continue
 
-            if self._anthropic is None:
-                is_config = kb.status == "answered" and any(
-                    w in kb.answer.lower()
-                    for w in ("setting", "admin", "enable", "built-in", "dashboard")
+                if kb.status != "answered":
+                    return (
+                        FeasibilityCheck(
+                            req_id=req.req_id,
+                            classification="needs_clarification",
+                            kb_status=kb.status,
+                            summary=kb.answer[:300] or "Insufficient evidence in Knowledge Brain.",
+                            cited_urls=kb.cited_urls,
+                            estimated_hours_saved=0.0,
+                        ),
+                        0.0,
+                    )
+
+                if provider == "none":
+                    is_config = kb.status == "answered" and any(
+                        w in kb.answer.lower()
+                        for w in ("setting", "admin", "enable", "built-in", "dashboard")
+                    )
+                    return (
+                        FeasibilityCheck(
+                            req_id=req.req_id,
+                            classification="existing_configuration"
+                            if is_config
+                            else ("needs_clarification" if kb.status != "answered" else "potential_custom_dev"),
+                            kb_status=kb.status,
+                            summary=kb.answer[:300] or "Insufficient evidence in Knowledge Brain.",
+                            cited_urls=kb.cited_urls,
+                            estimated_hours_saved=10.0 if is_config else 0.0,
+                        ),
+                        0.0,
+                    )
+
+                prompt = (
+                    f"Requirement {req.req_id}: {req.title}\n"
+                    f"Description: {req.description}\n\n"
+                    f"Knowledge Brain Status: {kb.status} (confidence={kb.confidence})\n"
+                    f"Knowledge Brain Answer:\n{kb.answer}\n"
+                    f"Cited URLs: {', '.join(kb.cited_urls) or 'none'}"
                 )
-                results.append(
+                res = await invoke_structured_tool(
+                    provider=provider,
+                    model_id=active_model,
+                    anthropic_client=self._anthropic,
+                    compat_api_key=self.settings.compat_api_key,
+                    compat_base_url=self.settings.compat_base_url,
+                    system_prompt=FEASIBILITY_SYSTEM_PROMPT,
+                    user_text=prompt,
+                    tool=FEASIBILITY_TOOL,
+                    max_tokens=450,
+                    temperature=0.0,
+                )
+                payload = res.payload
+                return (
                     FeasibilityCheck(
                         req_id=req.req_id,
-                        classification="existing_configuration"
-                        if is_config
-                        else ("needs_clarification" if kb.status != "answered" else "potential_custom_dev"),
+                        classification=payload.get("classification", "needs_clarification"),
                         kb_status=kb.status,
-                        summary=kb.answer[:300] or "Insufficient evidence in Knowledge Brain.",
+                        summary=str(payload.get("summary") or kb.answer[:240]),
                         cited_urls=kb.cited_urls,
-                        estimated_hours_saved=10.0 if is_config else 0.0,
-                    )
+                        estimated_hours_saved=float(payload.get("estimated_hours_saved") or 0.0),
+                    ),
+                    res.cost_usd,
                 )
-                continue
 
-            tool_choice: ToolChoiceToolParam = {"type": "tool", "name": "submit_feasibility"}
-            prompt = (
-                f"Requirement {req.req_id}: {req.title}\n"
-                f"Description: {req.description}\n\n"
-                f"Knowledge Brain Status: {kb.status} (confidence={kb.confidence})\n"
-                f"Knowledge Brain Answer:\n{kb.answer}\n"
-                f"Cited URLs: {', '.join(kb.cited_urls) or 'none'}"
-            )
-            resp = await self._anthropic.messages.create(
-                model=model_id,
-                max_tokens=450,
-                temperature=0.0,
-                system=FEASIBILITY_SYSTEM_PROMPT,
-                tools=[FEASIBILITY_TOOL],
-                tool_choice=tool_choice,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            cost += _estimate_cost(
-                model_id,
-                getattr(resp.usage, "input_tokens", 0),
-                getattr(resp.usage, "output_tokens", 0),
-            )
-            payload = _extract_tool_input(resp)
-            results.append(
-                FeasibilityCheck(
-                    req_id=req.req_id,
-                    classification=payload.get("classification", "needs_clarification"),
-                    kb_status=kb.status,
-                    summary=str(payload.get("summary") or kb.answer[:240]),
-                    cited_urls=kb.cited_urls,
-                    estimated_hours_saved=float(payload.get("estimated_hours_saved") or 0.0),
-                )
-            )
+        checked = await asyncio.gather(*(_check_one(req) for req in requirements))
+        results = [item[0] for item in checked]
+        cost = sum(item[1] for item in checked)
         return results, cost
 
     async def _run_scope_and_estimate(
@@ -453,7 +502,14 @@ class MeetingScopePipeline:
         hours_saved = round(sum(f.estimated_hours_saved for f in feasibility), 1)
         cost_saved = round(hours_saved * hourly_rate, 2)
 
-        if self._anthropic is None:
+        provider, active_model = resolve_provider_and_model(
+            requested_model=model_id,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_default_model,
+            default_compat_model=self.settings.compat_default_model,
+        )
+        if provider == "none":
             tasks: list[TaskEstimateItem] = []
             feas_by_id = {f.req_id: f for f in feasibility}
             for i, r in enumerate(requirements, start=1):
@@ -501,29 +557,164 @@ class MeetingScopePipeline:
             est = _build_estimate_summary(tasks, hourly_rate, currency, hours_saved, cost_saved)
             return sow, est, 0.0
 
-        tool_choice: ToolChoiceToolParam = {"type": "tool", "name": "submit_scope_and_estimate"}
+        req_briefs = [
+            {
+                "req_id": r.req_id,
+                "title": r.title,
+                "status": r.status,
+                "priority": r.priority,
+                "acceptance_criteria": r.acceptance_criteria,
+            }
+            for r in requirements
+        ]
+        feas_briefs = [
+            {
+                "req_id": f.req_id,
+                "classification": f.classification,
+                "hours_saved": f.estimated_hours_saved,
+                "summary": f.summary[:220],
+            }
+            for f in feasibility
+        ]
         prompt = (
             f"Project: {project_name}\n"
-            f"Requirements:\n{dumps_json([r.model_dump() for r in requirements])}\n\n"
-            f"Feasibility Results from Task 1 Knowledge Brain:\n{dumps_json([f.model_dump() for f in feasibility])}"
+            f"Requirements:\n{dumps_json(req_briefs)}\n\n"
+            f"Feasibility Results from Task 1 KB:\n{dumps_json(feas_briefs)}"
         )
-        resp = await self._anthropic.messages.create(
-            model=model_id,
+        res = await invoke_structured_tool(
+            provider=provider,
+            model_id=active_model,
+            anthropic_client=self._anthropic,
+            compat_api_key=self.settings.compat_api_key,
+            compat_base_url=self.settings.compat_base_url,
+            system_prompt=SCOPE_AND_ESTIMATE_SYSTEM_PROMPT,
+            user_text=prompt,
+            tool=SCOPE_ESTIMATE_TOOL,
             max_tokens=3000,
-            temperature=0.1,
-            system=SCOPE_AND_ESTIMATE_SYSTEM_PROMPT,
-            tools=[SCOPE_ESTIMATE_TOOL],
-            tool_choice=tool_choice,
-            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0,
         )
-        cost = _estimate_cost(
-            model_id,
-            getattr(resp.usage, "input_tokens", 0),
-            getattr(resp.usage, "output_tokens", 0),
+        cost = res.cost_usd
+        payload = res.payload
+        raw_sow = payload.get("scope_of_work")
+        if not isinstance(raw_sow, dict):
+            raw_sow = {
+                k: payload[k]
+                for k in (
+                    "project_objective",
+                    "current_problem",
+                    "agreed_requirements",
+                    "proposed_solution",
+                    "deliverables",
+                    "explicit_exclusions",
+                    "assumptions_and_dependencies",
+                    "acceptance_criteria",
+                    "client_responsibilities",
+                    "open_questions_and_risks",
+                )
+                if k in payload
+            }
+        raw_sow.setdefault("project_objective", f"Deliver scoped enhancements for {project_name}.")
+        raw_sow.setdefault("current_problem", "Client requested workflow and directory improvements.")
+        raw_sow.setdefault("agreed_requirements", [f"{r.req_id}: {r.title}" for r in requirements])
+        raw_sow.setdefault(
+            "proposed_solution",
+            "Combine verified native platform configuration with targeted custom development.",
         )
-        payload = _extract_tool_input(resp)
-        sow = ScopeOfWork(**payload["scope_of_work"])
-        tasks = [TaskEstimateItem(**t) for t in payload.get("tasks", [])]
+        raw_sow.setdefault(
+            "deliverables",
+            [
+                {
+                    "name": r.title,
+                    "description": r.description,
+                    "acceptance_criteria": r.acceptance_criteria or "Verified on staging by client.",
+                }
+                for r in requirements
+            ],
+        )
+        raw_sow.setdefault("explicit_exclusions", ["Third-party subscription or API usage fees"])
+        raw_sow.setdefault("assumptions_and_dependencies", ["Client provides timely staging review."])
+        raw_sow.setdefault(
+            "acceptance_criteria",
+            [r.acceptance_criteria or f"{r.title} passes staging QA." for r in requirements],
+        )
+        raw_sow.setdefault("client_responsibilities", ["Provide credentials and staging sign-off."])
+        raw_sow.setdefault("open_questions_and_risks", [q for r in requirements for q in r.open_questions])
+        clean_deliverables: list[dict[str, str]] = []
+        for idx_d, d in enumerate(raw_sow.get("deliverables") or [], start=1):
+            if isinstance(d, dict):
+                clean_deliverables.append(
+                    {
+                        "name": str(d.get("name") or f"Deliverable {idx_d}"),
+                        "description": str(d.get("description") or d.get("name") or "Scoped deliverable."),
+                        "acceptance_criteria": str(d.get("acceptance_criteria") or "Verified on staging by client."),
+                    }
+                )
+            else:
+                clean_deliverables.append(
+                    {
+                        "name": str(d),
+                        "description": str(d),
+                        "acceptance_criteria": "Verified on staging by client.",
+                    }
+                )
+        raw_sow["deliverables"] = clean_deliverables
+        for list_key in (
+            "agreed_requirements",
+            "explicit_exclusions",
+            "assumptions_and_dependencies",
+            "acceptance_criteria",
+            "client_responsibilities",
+            "open_questions_and_risks",
+        ):
+            val = raw_sow.get(list_key)
+            if isinstance(val, str):
+                raw_sow[list_key] = [val]
+            elif isinstance(val, list):
+                raw_sow[list_key] = [str(x) for x in val]
+            else:
+                raw_sow[list_key] = []
+        sow = ScopeOfWork(**raw_sow)
+
+        raw_tasks = payload.get("tasks") if isinstance(payload.get("tasks"), list) else []
+        tasks = []
+        feas_by_id = {f.req_id: f for f in feasibility}
+        if raw_tasks:
+            for i, t in enumerate(raw_tasks, start=1):
+                if not isinstance(t, dict):
+                    continue
+                t.setdefault("task_id", f"TSK-{i:03d}")
+                t.setdefault("req_id", requirements[min(i - 1, len(requirements) - 1)].req_id if requirements else f"REQ-{i:03d}")
+                t.setdefault("deliverable", t.get("task_name", f"Deliverable {i}"))
+                t.setdefault("task_name", f"Implement {t['deliverable']}")
+                if t.get("work_type") not in ("configuration", "custom_dev", "integration", "qa_deployment"):
+                    t["work_type"] = "custom_dev"
+                t.setdefault("low_hours", 2.0)
+                t.setdefault("likely_hours", max(float(t["low_hours"]), 4.0))
+                t.setdefault("high_hours", max(float(t["likely_hours"]), 6.0))
+                t.setdefault("reasoning", "Scoped based on transcript requirements and KB feasibility.")
+                t.setdefault("assumptions", ["Standard staging QA cycle."])
+                t.setdefault("dependencies", [])
+                tasks.append(TaskEstimateItem(**t))
+        else:
+            for i, r in enumerate(requirements, start=1):
+                f = feas_by_id.get(r.req_id)
+                is_cfg = f is not None and f.classification == "existing_configuration"
+                low, likely, high = (1.0, 2.0, 3.0) if is_cfg else (4.0, 7.0, 11.0)
+                tasks.append(
+                    TaskEstimateItem(
+                        task_id=f"TSK-{i:03d}",
+                        req_id=r.req_id,
+                        deliverable=r.title,
+                        task_name=f"{'Configure' if is_cfg else 'Implement'} {r.title}",
+                        work_type="configuration" if is_cfg else "custom_dev",
+                        low_hours=low,
+                        likely_hours=likely,
+                        high_hours=high,
+                        reasoning=f.summary if f else "Standard engineering breakdown.",
+                        assumptions=["Client provides staging credentials and test data."],
+                        dependencies=r.dependencies,
+                    )
+                )
         est = _build_estimate_summary(tasks, hourly_rate, currency, hours_saved, cost_saved)
         return sow, est, cost
 
@@ -537,7 +728,14 @@ class MeetingScopePipeline:
         clarifying_questions: list[str],
         model_id: str,
     ) -> tuple[ClientProposal, float]:
-        if self._anthropic is None:
+        provider, active_model = resolve_provider_and_model(
+            requested_model=model_id,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_default_model,
+            default_compat_model=self.settings.compat_default_model,
+        )
+        if provider == "none":
             return (
                 ClientProposal(
                     executive_summary=(
@@ -562,7 +760,6 @@ class MeetingScopePipeline:
                 0.0,
             )
 
-        tool_choice: ToolChoiceToolParam = {"type": "tool", "name": "submit_client_proposal"}
         prompt = (
             f"Project: {project_name}\n"
             f"Scope of Work:\n{dumps_json(scope_of_work.model_dump())}\n"
@@ -570,22 +767,36 @@ class MeetingScopePipeline:
             f"Estimate Summary:\n{dumps_json(estimate.model_dump())}\n"
             f"Clarifying Questions:\n{dumps_json(clarifying_questions)}"
         )
-        resp = await self._anthropic.messages.create(
-            model=model_id,
+        res = await invoke_structured_tool(
+            provider=provider,
+            model_id=active_model,
+            anthropic_client=self._anthropic,
+            compat_api_key=self.settings.compat_api_key,
+            compat_base_url=self.settings.compat_base_url,
+            system_prompt=PROPOSAL_SYSTEM_PROMPT,
+            user_text=prompt,
+            tool=PROPOSAL_TOOL,
             max_tokens=2000,
-            temperature=0.1,
-            system=PROPOSAL_SYSTEM_PROMPT,
-            tools=[PROPOSAL_TOOL],
-            tool_choice=tool_choice,
-            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0,
         )
-        cost = _estimate_cost(
-            model_id,
-            getattr(resp.usage, "input_tokens", 0),
-            getattr(resp.usage, "output_tokens", 0),
+        prop = dict(res.payload)
+        prop.setdefault(
+            "executive_summary",
+            f"Proposal for {project_name}: {estimate.total_likely_hours} likely hours "
+            f"({estimate.estimated_cost_likely:.2f} {estimate.currency}).",
         )
-        payload = _extract_tool_input(resp)
-        return ClientProposal(**payload), cost
+        prop.setdefault("client_problem_and_solution", scope_of_work.proposed_solution)
+        prop.setdefault("scope_and_deliverables", [d.get("name", "") for d in scope_of_work.deliverables])
+        prop.setdefault("timeline_and_milestones", ["Week 1: Config & Build", "Week 2: QA & Launch"])
+        prop.setdefault(
+            "effort_and_pricing_summary",
+            f"Low: {estimate.total_low_hours}h | Likely: {estimate.total_likely_hours}h | High: {estimate.total_high_hours}h ({estimate.currency})",
+        )
+        prop.setdefault("client_responsibilities", scope_of_work.client_responsibilities)
+        prop.setdefault("exclusions_and_dependencies", scope_of_work.explicit_exclusions)
+        prop.setdefault("risks_and_open_questions", clarifying_questions or scope_of_work.open_questions_and_risks)
+        prop.setdefault("approval_and_next_steps", "Pending human consultant sign-off before client delivery.")
+        return ClientProposal(**prop), res.cost_usd
 
     def _heuristic_extract_requirements(self, chunks: list[Any]) -> list[StructuredRequirement]:
         """Deterministic offline extractor used only when ANTHROPIC_API_KEY is unset."""
@@ -671,23 +882,3 @@ def _build_estimate_summary(
         hours_saved_via_existing_features=hours_saved,
         cost_saved_via_existing_features=cost_saved,
     )
-
-
-def _extract_tool_input(resp: Any) -> dict[str, Any]:
-    for block in getattr(resp, "content", []):
-        if getattr(block, "type", None) == "tool_use":
-            data = getattr(block, "input", None)
-            if isinstance(data, dict):
-                return data
-    return {}
-
-
-def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    m = model.lower()
-    if "haiku" in m:
-        in_r, out_r = 1.0, 5.0
-    elif "opus" in m:
-        in_r, out_r = 15.0, 75.0
-    else:
-        in_r, out_r = 3.0, 15.0
-    return round((input_tokens * in_r + output_tokens * out_r) / 1_000_000, 6)

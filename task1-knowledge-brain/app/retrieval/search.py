@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -13,6 +14,14 @@ from app.core.database import Database
 from app.retrieval.embedder import Embedder, cosine_similarity
 
 _FTS_SAFE_RE = re.compile(r"[a-zA-Z0-9_]+")
+_STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "do", "does", "did", "how", "what", "where", "when", "why", "which", "who",
+    "can", "could", "should", "would", "will", "may", "might", "to", "of", "in",
+    "on", "at", "for", "from", "by", "with", "about", "into", "or", "and", "not",
+    "my", "our", "your", "their", "its", "this", "that", "these", "those", "if",
+    "me", "we", "you", "they", "it", "there", "i",
+})
 
 
 @dataclass
@@ -69,17 +78,20 @@ class HybridRetriever:
 
             by_id: dict[str, aiosqlite.Row] = {str(r["chunk_id"]): r for r in rows}
 
-            # 2. Vector ranking
+            # 2. Vector ranking + meaningful query term coverage
+            q_terms = self._meaningful_terms(query)
             vec_scores: dict[str, float] = {}
+            cov_scores: dict[str, float] = {}
             for r in rows:
                 cid = str(r["chunk_id"])
                 emb = json.loads(str(r["embedding_json"] or "[]"))
                 sim = cosine_similarity(q_vec, emb)
-                # Slight bonus if query terms appear in title or heading
-                q_terms = set(_FTS_SAFE_RE.findall(query.lower()))
+                doc_terms = set(_FTS_SAFE_RE.findall(str(r["content"]).lower()))
                 title_terms = set(_FTS_SAFE_RE.findall(str(r["article_title"]).lower()))
-                overlap = len(q_terms & title_terms) / max(len(q_terms), 1)
-                vec_scores[cid] = min(1.0, sim * 0.85 + overlap * 0.15)
+                cov = (len(q_terms & doc_terms) / len(q_terms)) if q_terms else 0.0
+                title_overlap = (len(q_terms & title_terms) / len(q_terms)) if q_terms else 0.0
+                cov_scores[cid] = cov
+                vec_scores[cid] = min(1.0, sim * 0.80 + title_overlap * 0.20)
 
             vec_ranked = sorted(vec_scores.items(), key=lambda x: x[1], reverse=True)
 
@@ -115,18 +127,19 @@ class HybridRetriever:
             )
             valid_expert_ids = {f"expert:{r['escalation_id']}" for r in await exp_cur.fetchall()}
 
-            # Combine according to mode
+            # Combine according to mode with calibrated coverage scaling
             final_scores: dict[str, float] = {}
             if mode == "bm25":
-                if bm25_ranked:
-                    max_b = max(s for _, s in bm25_ranked) or 1.0
-                    for cid, s in bm25_ranked:
-                        final_scores[cid] = min(1.0, s / max_b)
+                for cid, s in bm25_ranked:
+                    cov = cov_scores.get(cid, 0.0)
+                    mag = 1.0 - math.exp(-max(s, 0.0) / 8.0)
+                    final_scores[cid] = round(min(1.0, 0.55 * cov + 0.45 * mag * cov), 4)
             elif mode == "vector":
                 for cid, s in vec_ranked[: max(top_k * 3, 20)]:
-                    final_scores[cid] = s
+                    cov = cov_scores.get(cid, 0.0)
+                    final_scores[cid] = round(min(1.0, 0.70 * s + 0.30 * cov), 4)
             else:
-                # Reciprocal Rank Fusion + normalized semantic signal
+                # Reciprocal Rank Fusion weighted by calibrated semantic + term coverage
                 rrf_k = 60.0
                 rrf: dict[str, float] = {}
                 for rank_idx, (cid, _) in enumerate(vec_ranked[: max(top_k * 5, 30)], start=1):
@@ -137,7 +150,10 @@ class HybridRetriever:
                     max_rrf = max(rrf.values())
                     for cid, r_score in rrf.items():
                         sem = vec_scores.get(cid, 0.0)
-                        final_scores[cid] = round(min(1.0, 0.65 * (r_score / max_rrf) + 0.35 * sem), 4)
+                        cov = cov_scores.get(cid, 0.0)
+                        rrf_norm = r_score / max_rrf
+                        calibrated = (0.50 * cov + 0.50 * sem) * (0.65 + 0.35 * rrf_norm)
+                        final_scores[cid] = round(min(1.0, calibrated), 4)
 
             ordered = sorted(final_scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
             results: list[RetrievedChunk] = []
@@ -162,9 +178,24 @@ class HybridRetriever:
             return results
 
     @staticmethod
+    def _meaningful_terms(query: str) -> set[str]:
+        """Extract non-stopword alphanumeric tokens."""
+        return {
+            t
+            for t in _FTS_SAFE_RE.findall(query.lower())
+            if len(t) >= 2 and t not in _STOPWORDS
+        }
+
+    @staticmethod
     def _build_fts_query(query: str) -> str:
-        """Convert free text into safe FTS5 OR query."""
-        tokens = [t for t in _FTS_SAFE_RE.findall(query.lower()) if len(t) >= 2]
+        """Convert free text into safe stopword-filtered FTS5 OR query."""
+        tokens = [
+            t
+            for t in _FTS_SAFE_RE.findall(query.lower())
+            if len(t) >= 2 and t not in _STOPWORDS
+        ]
+        if not tokens:
+            tokens = [t for t in _FTS_SAFE_RE.findall(query.lower()) if len(t) >= 2]
         if not tokens:
             return ""
         # Deduplicate preserving order

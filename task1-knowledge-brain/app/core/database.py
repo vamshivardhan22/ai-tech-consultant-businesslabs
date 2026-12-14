@@ -195,7 +195,7 @@ class Database:
 
     def connect(self) -> aiosqlite.Connection:
         """Return an aiosqlite connection context manager."""
-        return aiosqlite.connect(str(self.db_path))
+        return aiosqlite.connect(str(self.db_path), timeout=30.0)
 
     async def ensure_tenant(
         self,

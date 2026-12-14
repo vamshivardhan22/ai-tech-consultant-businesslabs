@@ -11,10 +11,10 @@ import aiosqlite
 import anthropic
 import httpx
 import structlog
-from anthropic.types import MessageParam, ToolChoiceToolParam
 
 from app.core.config import Settings
 from app.core.database import Database, dumps_json, utc_now_iso
+from app.core.llm_router import invoke_structured_tool, resolve_provider_and_model
 from app.core.schemas import (
     EscalationCreate,
     EscalationOut,
@@ -26,7 +26,7 @@ from app.core.schemas import (
 )
 from app.ingestion.crawler import PoliteCrawler
 from app.ingestion.parser import ParsedArticle
-from app.multimodal.vision import ScreenshotAnalyzer, _estimate_claude_cost, _extract_tool_input
+from app.multimodal.vision import ScreenshotAnalyzer
 from app.prompts.qa_prompt import (
     QA_PROMPT_VERSION,
     QA_SYSTEM_PROMPT,
@@ -202,7 +202,13 @@ class KnowledgeBrainService:
         """Retrieve grounded evidence and generate a cited answer with abstention + escalation."""
         t0 = time.perf_counter()
         req_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
-        model_id = req.model_override or self.settings.claude_default_model
+        provider, model_id = resolve_provider_and_model(
+            requested_model=req.model_override,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_default_model,
+            default_compat_model=self.settings.compat_default_model,
+        )
 
         chunks = await self.retriever.search(
             tenant_id=req.tenant_id,
@@ -253,16 +259,16 @@ class KnowledgeBrainService:
             await self._log_telemetry(req, resp)
             return resp
 
-        if self._anthropic is None:
+        if provider == "none":
             latency_ms = int((time.perf_counter() - t0) * 1000)
             resp = QueryResponse(
-                answer="Knowledge Brain retrieval succeeded, but ANTHROPIC_API_KEY is not configured for answer synthesis.",
+                answer="Knowledge Brain retrieval succeeded, but no LLM API key (ANTHROPIC_API_KEY or COMPAT_API_KEY) is configured for answer synthesis.",
                 status="error",
                 sources=sources,
                 image_references=images[:4],
                 confidence=round(top_score, 3),
                 needs_human=True,
-                uncertainty_reason="ANTHROPIC_API_KEY missing",
+                uncertainty_reason="No LLM API key configured",
                 model_used="unconfigured",
                 prompt_version=QA_PROMPT_VERSION,
                 latency_ms=latency_ms,
@@ -279,23 +285,21 @@ class KnowledgeBrainService:
         user_msg += f"\n{evidence_xml}\n\nProvide your grounded response via `submit_kb_answer`."
 
         try:
-            tool_choice: ToolChoiceToolParam = {"type": "tool", "name": "submit_kb_answer"}
-            msg: MessageParam = {"role": "user", "content": user_msg}
-            llm_resp = await self._anthropic.messages.create(
-                model=model_id,
+            llm_res = await invoke_structured_tool(
+                provider=provider,
+                model_id=model_id,
+                anthropic_client=self._anthropic,
+                compat_api_key=self.settings.compat_api_key,
+                compat_base_url=self.settings.compat_base_url,
+                system_prompt=QA_SYSTEM_PROMPT,
+                user_text=user_msg,
+                tool=QA_TOOL_SCHEMA,
                 max_tokens=1100,
                 temperature=0.0,
-                system=QA_SYSTEM_PROMPT,
-                tools=[QA_TOOL_SCHEMA],
-                tool_choice=tool_choice,
-                messages=[msg],
             )
-            payload = _extract_tool_input(llm_resp)
-            cost_usd = _estimate_claude_cost(
-                model_id,
-                getattr(llm_resp.usage, "input_tokens", 0),
-                getattr(llm_resp.usage, "output_tokens", 0),
-            )
+            payload = llm_res.payload
+            model_id = llm_res.model_used
+            cost_usd = llm_res.cost_usd
         except Exception as exc:
             logger.exception("claude_qa_failed", request_id=req_id, error=str(exc))
             latency_ms = int((time.perf_counter() - t0) * 1000)

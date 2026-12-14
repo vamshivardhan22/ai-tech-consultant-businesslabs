@@ -57,6 +57,7 @@ class PoliteCrawler:
         self.db = db
         self.settings = settings
         self.index_callback = index_callback
+        self._db_write_lock = asyncio.Lock()
 
     async def run_ingestion(
         self,
@@ -273,7 +274,7 @@ class PoliteCrawler:
         self, tenant_id: str, entry: SitemapEntry, run_id: str, error: str
     ) -> None:
         """Checkpoint failed fetch without crashing the rest of the crawl."""
-        async with self.db.connect() as conn:
+        async with self._db_write_lock, self.db.connect() as conn:
             await conn.execute(
                 """
                 INSERT INTO crawl_manifest
@@ -299,7 +300,7 @@ class PoliteCrawler:
         etag: str | None,
     ) -> None:
         """Update lastmod/run checkpoint for unchanged article content."""
-        async with self.db.connect() as conn:
+        async with self._db_write_lock, self.db.connect() as conn:
             await conn.execute(
                 """
                 UPDATE crawl_manifest
@@ -351,7 +352,7 @@ class PoliteCrawler:
     ) -> int:
         """Store versioned article, images, manifest checkpoint, and trigger indexing."""
         now = utc_now_iso()
-        async with self.db.connect() as conn:
+        async with self._db_write_lock, self.db.connect() as conn:
             cur = await conn.execute(
                 "SELECT COALESCE(MAX(version), 0) FROM articles WHERE tenant_id = ? AND url = ?",
                 (tenant_id, parsed.url),

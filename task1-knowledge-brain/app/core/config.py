@@ -24,10 +24,17 @@ class Settings(BaseSettings):
     task1_db_path: str = "./data/knowledge_brain.db"
     cors_origins: list[str] = ["*"]
 
-    # Anthropic Claude
+    # Anthropic Claude (Primary)
     anthropic_api_key: str = ""
     claude_default_model: str = "claude-sonnet-4-6"
     claude_fast_model: str = "claude-haiku-4-5"
+
+    # Free OpenAI-compatible fallback (NVIDIA NIM / Groq / OpenRouter / Ollama)
+    compat_api_key: str = ""
+    compat_base_url: str = "https://integrate.api.nvidia.com/v1"
+    compat_default_model: str = "minimaxai/minimax-m3.1-flash"
+    compat_fast_model: str = "minimaxai/minimax-m3.1-flash"
+    compat_vision_model: str = "moonshotai/kimi-k3.1-pro"
 
     # Embeddings
     embedding_provider: str = "local"  # local | openai | voyage
@@ -50,7 +57,7 @@ class Settings(BaseSettings):
 
     # Retrieval & RAG
     retrieval_top_k: int = 6
-    min_relevance_threshold: float = 0.18
+    min_relevance_threshold: float = 0.24
     chunk_max_chars: int = 1600
     chunk_overlap_chars: int = 200
 

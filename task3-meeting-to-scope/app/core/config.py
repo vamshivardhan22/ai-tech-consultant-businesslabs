@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     claude_default_model: str = "claude-sonnet-4-6"
     claude_fast_model: str = "claude-haiku-4-5"
 
+    compat_api_key: str = ""
+    compat_base_url: str = "https://integrate.api.nvidia.com/v1"
+    compat_default_model: str = "minimaxai/minimax-m3.1-flash"
+    compat_fast_model: str = "minimaxai/minimax-m3.1-flash"
+
     default_hourly_rate: float = 100.0
     default_currency: str = "USD"
     default_tax_percent: float = 0.0

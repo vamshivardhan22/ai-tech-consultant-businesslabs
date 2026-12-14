@@ -5,20 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 import anthropic
 import httpx
 import structlog
-from anthropic.types import (
-    ImageBlockParam,
-    MessageParam,
-    TextBlockParam,
-    ToolChoiceToolParam,
-    ToolParam,
-)
+from anthropic.types import ToolParam
 
 from app.core.config import Settings
+from app.core.llm_router import invoke_structured_tool, resolve_provider_and_model
 from app.ingestion.parser import ExtractedImage
 
 logger = structlog.get_logger(__name__)
@@ -90,15 +85,23 @@ class ScreenshotAnalyzer:
         model: str | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> VisionResult:
-        """Analyze a screenshot, or return a safe metadata fallback if offline/unconfigured."""
-        model_id = model or self.settings.claude_fast_model
-        if self._client is None:
+        """Analyze a screenshot via Claude or free compat Vision, or fallback safely if unconfigured."""
+        provider, model_id = resolve_provider_and_model(
+            requested_model=model,
+            anthropic_key=self.settings.anthropic_api_key,
+            compat_key=self.settings.compat_api_key,
+            default_claude_model=self.settings.claude_fast_model,
+            default_compat_model=self.settings.compat_fast_model,
+            compat_vision_model=self.settings.compat_vision_model,
+            is_vision=True,
+        )
+        if provider == "none":
             fallback_caption = image.alt_text or f"Screenshot in '{article_title}'"
             return VisionResult(
                 image_hash="",
                 vision_caption=fallback_caption,
                 ui_elements=[],
-                uncertainty_note="Vision analysis skipped: ANTHROPIC_API_KEY not configured.",
+                uncertainty_note="Vision analysis skipped: no LLM API key configured.",
                 vision_model="metadata-fallback",
                 cost_usd=0.0,
             )
@@ -127,38 +130,28 @@ class ScreenshotAnalyzer:
         )
 
         try:
-            tool_choice: ToolChoiceToolParam = {"type": "tool", "name": "record_screenshot_analysis"}
-            img_block: ImageBlockParam = {
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": media_type,
-                    "data": b64,
-                },
-            }
-            txt_block: TextBlockParam = {"type": "text", "text": prompt}
-            msg: MessageParam = {"role": "user", "content": [img_block, txt_block]}
-            resp = await self._client.messages.create(
-                model=model_id,
+            res = await invoke_structured_tool(
+                provider=provider,
+                model_id=model_id,
+                anthropic_client=self._client,
+                compat_api_key=self.settings.compat_api_key,
+                compat_base_url=self.settings.compat_base_url,
+                system_prompt="You extract factual UI elements from help-center screenshots.",
+                user_text=prompt,
+                tool=_VISION_TOOL,
                 max_tokens=500,
                 temperature=0.0,
-                tools=[_VISION_TOOL],
-                tool_choice=tool_choice,
-                messages=[msg],
+                image_b64=b64,
+                image_media_type=media_type,
             )
-            payload = _extract_tool_input(resp)
-            cost = _estimate_claude_cost(
-                model_id,
-                getattr(resp.usage, "input_tokens", 0),
-                getattr(resp.usage, "output_tokens", 0),
-            )
+            payload = res.payload
             return VisionResult(
                 image_hash=image_hash,
                 vision_caption=str(payload.get("vision_caption") or image.alt_text or ""),
                 ui_elements=[str(x) for x in payload.get("ui_elements", [])],
                 uncertainty_note=str(payload.get("uncertainty_note") or ""),
-                vision_model=model_id,
-                cost_usd=cost,
+                vision_model=res.model_used,
+                cost_usd=res.cost_usd,
             )
         except (anthropic.APIError, httpx.HTTPError, ValueError, RuntimeError) as exc:
             logger.warning("vision_analysis_failed", url=image.image_url, error=str(exc))
@@ -205,26 +198,3 @@ class ScreenshotAnalyzer:
             return resp.content, media_type, None
         except httpx.HTTPError as exc:
             return None, None, f"Image fetch error: {exc}"
-
-
-def _extract_tool_input(resp: Any) -> dict[str, Any]:
-    """Extract first tool_use input dict from Anthropic response."""
-    for block in getattr(resp, "content", []):
-        if getattr(block, "type", None) == "tool_use":
-            data = getattr(block, "input", None)
-            if isinstance(data, dict):
-                return data
-    return {}
-
-
-def _estimate_claude_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    """Estimate USD cost using published Anthropic per-1M token rates."""
-    m = model.lower()
-    if "haiku" in m:
-        in_rate, out_rate = 1.00, 5.00
-    elif "opus" in m:
-        in_rate, out_rate = 15.00, 75.00
-    else:
-        # Sonnet default
-        in_rate, out_rate = 3.00, 15.00
-    return round((input_tokens * in_rate + output_tokens * out_rate) / 1_000_000, 6)

@@ -20,6 +20,10 @@ export interface AppConfig {
   classifyModel: string;
   draftModel: string;
   autonomyThreshold: number;
+  compatApiKey?: string;
+  compatBaseUrl?: string;
+  compatDefaultModel?: string;
+  compatFastModel?: string;
 }
 
 export function createInboxApp(config: AppConfig): {
@@ -37,6 +41,10 @@ export function createInboxApp(config: AppConfig): {
     anthropicApiKey: config.anthropicApiKey,
     classifyModel: config.classifyModel,
     draftModel: config.draftModel,
+    compatApiKey: config.compatApiKey,
+    compatBaseUrl: config.compatBaseUrl,
+    compatDefaultModel: config.compatDefaultModel,
+    compatFastModel: config.compatFastModel,
   });
 
   const app = express();
@@ -51,6 +59,7 @@ export function createInboxApp(config: AppConfig): {
       language: "typescript",
       knowledge_brain: kbHealth,
       anthropic_configured: Boolean(config.anthropicApiKey),
+      compat_configured: Boolean(config.compatApiKey),
     });
   });
 
