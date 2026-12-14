@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: aegis-task1-kb
+    runtime: docker
+    plan: free
+    dockerContext: ./task1-knowledge-brain
+    dockerfilePath: ./task1-knowledge-brain/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: AUTO_SEED_PAGES
+        value: "35"
+      - key: COMPAT_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: COMPAT_DEFAULT_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_FAST_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_API_KEY
+        sync: false
+
+  - type: web
+    name: aegis-task2-inbox
+    runtime: docker
+    plan: free
+    dockerContext: ./task2-inbox-agent
+    dockerfilePath: ./task2-inbox-agent/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: TASK1_API_URL
+        value: https://aegis-task1-kb.onrender.com
+      - key: COMPAT_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: COMPAT_DEFAULT_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_FAST_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_API_KEY
+        sync: false
+
+  - type: web
+    name: aegis-task3-scope
+    runtime: docker
+    plan: free
+    dockerContext: ./task3-meeting-to-scope
+    dockerfilePath: ./task3-meeting-to-scope/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: TASK1_API_URL
+        value: https://aegis-task1-kb.onrender.com
+      - key: COMPAT_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: COMPAT_DEFAULT_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_FAST_MODEL
+        value: minimaxai/minimax-m3.1-flash
+      - key: COMPAT_API_KEY
+        sync: false

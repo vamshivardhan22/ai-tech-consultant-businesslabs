@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     crawl_timeout_seconds: float = 20.0
     crawl_max_retries: int = 3
     crawl_user_agent: str = "AI-Tech-Consultant-KB/1.0"
+    auto_seed_pages: int = 0
 
     # Default Tenant (plug-and-play)
     default_tenant_id: str = "brilliant_directories"

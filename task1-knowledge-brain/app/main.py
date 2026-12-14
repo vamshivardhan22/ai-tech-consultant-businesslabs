@@ -18,6 +18,26 @@ from app.core.service import KnowledgeBrainService
 logger = structlog.get_logger(__name__)
 
 
+async def _seed_if_empty(service: KnowledgeBrainService, db: Database, settings: Settings) -> None:
+    """Optionally ingest a starter batch when deployed to an ephemeral container."""
+    try:
+        async with db.connect() as conn:
+            cur = await conn.execute("SELECT COUNT(*) FROM articles WHERE active = 1")
+            count = int((await cur.fetchone() or [0])[0])
+        if count == 0 and settings.auto_seed_pages > 0:
+            logger.info("auto_seed_started", max_pages=settings.auto_seed_pages)
+            await service.crawler.run_ingestion(
+                tenant_id=settings.default_tenant_id,
+                mode="incremental",
+                max_pages=settings.auto_seed_pages,
+                run_vision=False,
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("auto_seed_failed", error=str(exc))
+
+
 async def _daily_sync_loop(service: KnowledgeBrainService, tenant_id: str) -> None:
     """Run incremental sitemap sync once every 24 hours."""
     while True:
@@ -52,15 +72,18 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         )
         service = KnowledgeBrainService(db, settings)
         app.state.kb_service = service
+        seed_task = asyncio.create_task(_seed_if_empty(service, db, settings))
         sync_task = asyncio.create_task(_daily_sync_loop(service, settings.default_tenant_id))
         try:
             yield
         finally:
+            seed_task.cancel()
             sync_task.cancel()
-            try:
-                await sync_task
-            except asyncio.CancelledError:
-                pass
+            for task in (seed_task, sync_task):
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
     app = FastAPI(
         title="AI Tech Consultant — Task 1: Knowledge Brain API",
