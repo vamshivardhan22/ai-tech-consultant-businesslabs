@@ -52,15 +52,19 @@ export function createInboxApp(config: AppConfig): {
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/health", async (_req: Request, res: Response) => {
-    const kbHealth = await kbClient.health();
-    res.json({
-      status: "ok",
-      service: "inbox-agent",
-      language: "typescript",
-      knowledge_brain: kbHealth,
-      anthropic_configured: Boolean(config.anthropicApiKey),
-      compat_configured: Boolean(config.compatApiKey),
-    });
+    try {
+      const kbHealth = await kbClient.health();
+      res.json({
+        status: "ok",
+        service: "inbox-agent",
+        language: "typescript",
+        knowledge_brain: kbHealth,
+        anthropic_configured: Boolean(config.anthropicApiKey),
+        compat_configured: Boolean(config.compatApiKey),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Health check error" });
+    }
   });
 
   app.post("/v1/emails/process", async (req: Request, res: Response) => {
@@ -224,26 +228,35 @@ export function createInboxApp(config: AppConfig): {
   });
 
   app.post("/v1/dataset/seed-sample", async (req: Request, res: Response) => {
-    const count = Math.min(Number(req.body?.count ?? 5), 15);
-    const tenantId = typeof req.body?.tenant_id === "string"
-      ? req.body.tenant_id
-      : "brilliant_directories";
-    const subset = EMAIL_DATASET_55.slice(0, count);
-    const processed = [];
-    for (const item of subset) {
-      processed.push(
-        await service.processEmail({
-          id: item.id,
-          tenant_id: tenantId,
-          sender_name: item.sender_name,
-          sender_email: item.sender_email,
-          subject: item.subject,
-          body: item.body,
-          idempotency_key: `seed_${tenantId}_${item.id}`,
-        })
-      );
+    try {
+      const count = Math.min(Number(req.body?.count ?? 5), 15);
+      const tenantId = typeof req.body?.tenant_id === "string"
+        ? req.body.tenant_id
+        : "brilliant_directories";
+      const subset = EMAIL_DATASET_55.slice(0, count);
+      const processed = [];
+      const errors: string[] = [];
+      for (const item of subset) {
+        try {
+          processed.push(
+            await service.processEmail({
+              id: item.id,
+              tenant_id: tenantId,
+              sender_name: item.sender_name,
+              sender_email: item.sender_email,
+              subject: item.subject,
+              body: item.body,
+              idempotency_key: `seed_${tenantId}_${item.id}`,
+            })
+          );
+        } catch (itemErr) {
+          errors.push(`${item.id}: ${itemErr instanceof Error ? itemErr.message : "failed"}`);
+        }
+      }
+      res.json({ seeded: processed.length, items: processed, errors });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Seed error" });
     }
-    res.json({ seeded: processed.length, items: processed });
   });
 
   return { app, store, service, autonomy, feedback };

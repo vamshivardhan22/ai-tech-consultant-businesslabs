@@ -2,7 +2,7 @@ import "dotenv/config";
 import path from "node:path";
 import { createInboxApp } from "./server.js";
 
-const port = Number(process.env["TASK2_PORT"] ?? 8002);
+const port = Number(process.env["PORT"] ?? process.env["TASK2_PORT"] ?? 8002);
 const dbPath = process.env["TASK2_DB_PATH"] ?? path.resolve("./data/inbox_agent.db");
 const task1ApiUrl = process.env["TASK1_API_URL"] ?? "http://localhost:8001";
 const anthropicApiKey = process.env["ANTHROPIC_API_KEY"] ?? "";
