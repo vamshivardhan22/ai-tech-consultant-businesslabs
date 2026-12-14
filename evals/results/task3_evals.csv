@@ -1,0 +1,47 @@
+task,case_id,type,model,latency_ms,cost_usd,passed,failure_reason
+scope,SC-001,discovery,minimaxai/minimax-m3.1-flash,83266,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-002,discovery,minimaxai/minimax-m3.1-flash,85246,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-003,discovery,minimaxai/minimax-m3.1-flash,7102,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-004,discovery,minimaxai/minimax-m3.1-flash,7133,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-005,discovery,minimaxai/minimax-m3.1-flash,133592,0.0,True,
+scope,SC-006,discovery,minimaxai/minimax-m3.1-flash,92427,0.0,True,
+scope,SC-007,discovery,minimaxai/minimax-m3.1-flash,101528,0.0,True,
+scope,SC-008,discovery,minimaxai/minimax-m3.1-flash,153751,0.0,True,
+scope,SC-009,discovery,minimaxai/minimax-m3.1-flash,141223,0.0,True,
+scope,SC-010,discovery,minimaxai/minimax-m3.1-flash,116725,0.0,True,
+scope,SC-011,followup_diff,minimaxai/minimax-m3.1-flash,156472,0.0,True,
+scope,SC-012,followup_diff,minimaxai/minimax-m3.1-flash,151716,0.0,True,
+scope,SC-013,followup_diff,minimaxai/minimax-m3.1-flash,141317,0.0,True,
+scope,SC-014,followup_diff,minimaxai/minimax-m3.1-flash,110023,0.0,True,
+scope,SC-015,followup_diff,minimaxai/minimax-m3.1-flash,84575,0.0,True,
+scope,SC-016,ambiguity,minimaxai/minimax-m3.1-flash,180011,0.0,False,ReadTimeout: 
+scope,SC-017,ambiguity,minimaxai/minimax-m3.1-flash,117272,0.0,True,
+scope,SC-018,feasibility,minimaxai/minimax-m3.1-flash,67730,0.0,True,
+scope,SC-019,feasibility,minimaxai/minimax-m3.1-flash,50820,0.0,True,
+scope,SC-020,long_context,minimaxai/minimax-m3.1-flash,122174,0.0,True,
+scope,SC-001,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,99863,0.0,True,
+scope,SC-002,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,80947,0.0,True,
+scope,SC-003,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,92014,0.0,True,
+scope,SC-004,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,75966,0.0,True,
+scope,SC-005,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,60556,0.0,True,
+scope,SC-006,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,65389,0.0,True,
+scope,SC-007,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,78554,0.0,True,
+scope,SC-008,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,87310,0.0,True,
+scope,SC-009,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,59219,0.0,False,reqs=1 < 2
+scope,SC-010,discovery,nvidia/nemotron-3.5-lightning-30b-a3b,73969,0.0,True,
+scope,SC-011,followup_diff,nvidia/nemotron-3.5-lightning-30b-a3b,70742,0.0,True,
+scope,SC-012,followup_diff,nvidia/nemotron-3.5-lightning-30b-a3b,122763,0.0,True,
+scope,SC-013,followup_diff,nvidia/nemotron-3.5-lightning-30b-a3b,78799,0.0,True,
+scope,SC-014,followup_diff,nvidia/nemotron-3.5-lightning-30b-a3b,64531,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-015,followup_diff,nvidia/nemotron-3.5-lightning-30b-a3b,118481,0.0,False,"HTTPStatusError: Server error '500 Internal Server Error' for url 'http://localhost:8003/v1/transcripts/process'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+scope,SC-016,ambiguity,nvidia/nemotron-3.5-lightning-30b-a3b,103566,0.0,True,
+scope,SC-017,ambiguity,nvidia/nemotron-3.5-lightning-30b-a3b,74762,0.0,True,
+scope,SC-018,feasibility,nvidia/nemotron-3.5-lightning-30b-a3b,61875,0.0,True,
+scope,SC-019,feasibility,nvidia/nemotron-3.5-lightning-30b-a3b,59735,0.0,True,
+scope,SC-020,long_context,nvidia/nemotron-3.5-lightning-30b-a3b,102627,0.0,True,

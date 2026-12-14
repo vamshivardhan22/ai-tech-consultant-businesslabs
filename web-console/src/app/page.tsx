@@ -8,9 +8,18 @@ import { SystemTab } from "@/components/SystemTab";
 
 type TabId = "knowledge" | "inbox" | "scope" | "system";
 
-const TASK1_URL = process.env.NEXT_PUBLIC_TASK1_URL ?? "http://localhost:8001";
-const TASK2_URL = process.env.NEXT_PUBLIC_TASK2_URL ?? "http://localhost:8002";
-const TASK3_URL = process.env.NEXT_PUBLIC_TASK3_URL ?? "http://localhost:8003";
+const TASK1_URL =
+  process.env.NEXT_PUBLIC_USE_DIRECT_URLS === "true"
+    ? (process.env.NEXT_PUBLIC_TASK1_URL ?? "http://localhost:8001")
+    : "/proxy/t1";
+const TASK2_URL =
+  process.env.NEXT_PUBLIC_USE_DIRECT_URLS === "true"
+    ? (process.env.NEXT_PUBLIC_TASK2_URL ?? "http://localhost:8002")
+    : "/proxy/t2";
+const TASK3_URL =
+  process.env.NEXT_PUBLIC_USE_DIRECT_URLS === "true"
+    ? (process.env.NEXT_PUBLIC_TASK3_URL ?? "http://localhost:8003")
+    : "/proxy/t3";
 
 export default function HomePage() {
   const [tab, setTab] = useState<TabId>("knowledge");
@@ -34,6 +43,10 @@ export default function HomePage() {
       setHealth({ t1, t2, t3 });
     }
     void checkAll();
+    const timer = setInterval(() => {
+      void checkAll();
+    }, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   return (

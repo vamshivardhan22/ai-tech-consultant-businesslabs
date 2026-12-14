@@ -1,0 +1,58 @@
+{
+  "task1": [
+    {
+      "model": "minimaxai/minimax-m3.1-flash",
+      "retrieval_mode": "hybrid",
+      "cases": 25,
+      "pass_rate": 0.92,
+      "p50_latency_ms": 6466,
+      "p95_latency_ms": 16029,
+      "avg_cost_usd": 0.0
+    },
+    {
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "retrieval_mode": "hybrid",
+      "cases": 25,
+      "pass_rate": 0.92,
+      "p50_latency_ms": 8350,
+      "p95_latency_ms": 13394,
+      "avg_cost_usd": 0.0
+    }
+  ],
+  "task2": [
+    {
+      "model": "minimaxai/minimax-m3.1-flash -> minimaxai/minimax-m3.1-flash",
+      "cases": 25,
+      "pass_rate": 0.84,
+      "p50_latency_ms": 18614,
+      "p95_latency_ms": 37051,
+      "avg_cost_usd": 0.0
+    },
+    {
+      "model": "minimaxai/minimax-m3.1-flash -> nvidia/nemotron-3.5-lightning-30b-a3b",
+      "cases": 25,
+      "pass_rate": 0.88,
+      "p50_latency_ms": 18601,
+      "p95_latency_ms": 29434,
+      "avg_cost_usd": 0.0
+    }
+  ],
+  "task3": [
+    {
+      "model": "minimaxai/minimax-m3.1-flash",
+      "cases": 20,
+      "pass_rate": 0.75,
+      "p50_latency_ms": 113374,
+      "p95_latency_ms": 180011,
+      "avg_cost_usd": 0.0
+    },
+    {
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "cases": 20,
+      "pass_rate": 0.85,
+      "p50_latency_ms": 77260,
+      "p95_latency_ms": 122763,
+      "avg_cost_usd": 0.0
+    }
+  ]
+}

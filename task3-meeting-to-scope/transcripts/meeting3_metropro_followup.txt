@@ -1,0 +1,53 @@
+[00:01] Here all good to see you again. Did you get a chance to look over what the Metroproscope of work we approached earlier?
+[00:10] Yeah, we all mentioned
+[00:13] Sorry to pull you into another quick call. My team and I read through the whole proposal this morning
+[00:20] a few you are tree shifted on over and
+[00:25] That's we ought to look it in
+[00:28] No problem at all that's totally normal before kick off
+[00:33] Walk me through what changed
+[00:36] Okay, fortunately the after looking at all the extra house on course for a natural language searches 10
+[00:44] For a home page. We are at and decided to cut it completely for phase one
+[00:50] Let's remove it for now
+[00:53] Got it
+[00:55] Yes, that's a stand remote completely from phase one and that says a good chunk of budget what else
+[01:04] Second one
+[01:06] remember that
+[01:09] mobile search draw clean up we talked about
+[01:13] Our product lead tested it and realized it's a basic style clean up isn't enough
+[01:19] So we wanted to do
+[01:21] So we remember the visitors last such as filters in the storage and
+[01:27] Show live result counts as the tap filters
+[01:33] Okay, updating mobile search dry requirement from
+[01:38] Basic clean up to persisting the last three filters place
+[01:43] live result counts and
+[01:46] Yeah, anything brand new you want to add
+[01:50] Yeah
+[01:52] I think to extra ask actually
+[01:56] Brace yourself first
+[01:58] We want and use
+[02:00] Save it search email alerts
+[02:03] Future so
+[02:04] Visitors automatically receive a weekly mail whenever new where fed contracts match as if they saved
+[02:12] weekly search
+[02:15] a mailer us got it and what the second one
+[02:22] Our operations manager asked
+[02:25] if we can also build a real time
+[02:28] two way
+[02:30] Let's suit ERP invent racing connected to member product list
+[02:35] and
+[02:36] Leadership want to move on to
+[02:40] From January 22 January 10
+[02:47] Okay, let me be complete our friend with you
+[02:51] Adding a two way net suit air pacing and pulling the launch date forward by 10 days
+[02:59] To generate 10 goes will be on our approved baseline scope
+[03:03] I will run these changes through our baseline comparison
+[03:07] So you can get a transparent change order break down and
+[03:13] Yeah
+[03:14] exact had our a red hours
+[03:16] Caused impact and what needs to stay face to before anyone approves it
+[03:22] Yeah, totally fair. We comfort that might be a change order
+[03:26] Uh
+[03:27] Below the updated different by port and we will review it with leadership today
+[03:33] Yeah, that's it
+[03:36] We'll do Rahul
+[03:39] I will send that over in an hour. Have a great afternoon talk soon

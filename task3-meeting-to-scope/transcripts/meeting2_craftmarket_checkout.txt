@@ -1,0 +1,53 @@
+[00:00] Hey Daniel good afternoon. How's it's going? Am I coming through cleanly?
+[00:07] Hey, won't you yeah, all right super clear doing great thanks for your fitting our student today
+[00:15] Of course happy to help
+[00:17] So your email mentioned you are preparing a big membership launch next month. Tell me what's going on with payments and checkout
+[00:26] Yeah, so we are launching paid futures memberships on craft market next month
+[00:33] Honestly, you're a little stressed about the stripe
+[00:37] Right now our test record keeps
+[00:40] throwing God errors
+[00:42] So first we pre-order did we getting strip requiring subscription configure cleaning and
+[00:49] So will I payments don't fail?
+[00:52] Definitely
+[00:54] Let's make sure recurring strip
+[00:56] Billing works smoothly enter in once a member signs up our pace what else needs to happen
+[01:06] Okay, so around the emails we need automated notifications when our
+[01:13] Reynolds level fails
+[01:15] Oh, and someone upgrades the membership path and for our goal time. We'll watch it especially
+[01:22] So we wanted a custom rule done welcome email with our onboarding links. I think it's a good idea
+[01:32] Got it failed renewal alerts
+[01:35] Upgrade notifications and custom goal. Welcome copy
+[01:40] Are there any specials? I got promos or third party tools connected to this?
+[01:46] Yeah, as well
+[01:49] Two more important things
+[01:51] First thing we won't a promotional rule at checkout
+[01:55] If a customer picks an annual plan, they should automatically receive a future homepage spotlight for 30 days
+[02:02] and the second one
+[02:04] Every time a paid order goes through we need to automated
+[02:08] Webbook sending the
+[02:11] Order data straight into their zerox
+[02:14] And because how financing tracks everything there isn't they will
+[02:20] Okay
+[02:22] Out of 30 days spotlight coupon on annual plans plus a real-time
+[02:27] direct accounting webbook and
+[02:30] Yeah, since you mentioned finance any accuracy or tax company and things
+[02:36] which we need on
+[02:38] invoice
+[02:40] A good catch is we operate out of London
+[02:44] so every present
+[02:47] downloadable PDF invoice must show
+[02:51] GBP
+[02:52] British phones and clearly displays a UK bad registration number
+[02:57] That's a important
+[02:59] Super important noted and what's your target launch date?
+[03:06] Actually
+[03:08] We are aiming to launch everything on February 5th
+[03:13] Great target. I'll check with strip email template and
+[03:18] Inviting's already work out of the box versus and
+[03:22] Yeah, what custom code zerox need and
+[03:26] Yeah, get the full proposal over to you soon
+[03:29] Anything else before we wrap up
+[03:32] Nope, that's always everything for now. Everything right
+[03:37] Awesome. Great charting with you Daniel
+[03:41] Taxone ticket
+[03:43] Thanks. Bye. Bye. Bye
